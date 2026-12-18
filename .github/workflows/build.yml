@@ -1,0 +1,582 @@
+# Compila o app Bonk (bonk.io em tela cheia, com controles na tela).
+# Depois de salvar este arquivo, o GitHub monta o app sozinho.
+# O .apk aparece em "Releases" na página do repositório.
+name: Compilar app Bonk
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Criar o projeto
+        run: |
+          mkdir -p app/src/main/java/com/bonk/app app/src/main/assets
+          cat > settings.gradle <<'__FIM_ARQUIVO_0__'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "BonkApp"
+          include ':app'
+          __FIM_ARQUIVO_0__
+          cat > build.gradle <<'__FIM_ARQUIVO_1__'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          __FIM_ARQUIVO_1__
+          cat > gradle.properties <<'__FIM_ARQUIVO_2__'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          __FIM_ARQUIVO_2__
+          cat > app/build.gradle <<'__FIM_ARQUIVO_3__'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.bonk.app'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.bonk.app'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.webkit:webkit:1.11.0'
+          }
+          __FIM_ARQUIVO_3__
+          cat > app/src/main/AndroidManifest.xml <<'__FIM_ARQUIVO_4__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+
+              <application
+                  android:label="Bonk"
+                  android:hardwareAccelerated="true"
+                  android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="sensorLandscape"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          __FIM_ARQUIVO_4__
+          cat > app/src/main/java/com/bonk/app/MainActivity.java <<'__FIM_ARQUIVO_5__'
+          package com.bonk.app;
+
+          import android.app.Activity;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.CookieManager;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          import androidx.webkit.WebViewCompat;
+          import androidx.webkit.WebViewFeature;
+
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.nio.charset.StandardCharsets;
+          import java.util.Collections;
+
+          public class MainActivity extends Activity {
+
+              private static final String URL = "https://bonk.io/";
+              private static final String DESKTOP_UA =
+                  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+              private WebView web;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+
+                  if (Build.VERSION.SDK_INT >= 28) {
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      getWindow().setAttributes(lp);
+                  }
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+                  web = new WebView(this);
+                  setContentView(web);
+
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setDatabaseEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setUseWideViewPort(true);
+                  s.setLoadWithOverviewMode(true);
+                  s.setUserAgentString(DESKTOP_UA);
+
+                  CookieManager.getInstance().setAcceptCookie(true);
+                  CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+
+                  final String controls = "window.__vpadApp = true;\n" + readAsset("controle.js");
+                  final boolean allFrames = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+                  if (allFrames) {
+                      // Injeta os controles em todas as páginas e iframes (o jogo do bonk.io fica num iframe)
+                      WebViewCompat.addDocumentStartJavaScript(web, controls, Collections.singleton("*"));
+                  }
+
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public void onPageFinished(WebView view, String url) {
+                          if (!allFrames) view.evaluateJavascript(controls, null);
+                      }
+                  });
+                  web.setWebChromeClient(new WebChromeClient());
+
+                  if (state != null) web.restoreState(state);
+                  else web.loadUrl(URL);
+
+                  hideBars();
+              }
+
+              private String readAsset(String name) {
+                  try (InputStream in = getAssets().open(name)) {
+                      ByteArrayOutputStream out = new ByteArrayOutputStream();
+                      byte[] buf = new byte[8192];
+                      int n;
+                      while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                      return new String(out.toByteArray(), StandardCharsets.UTF_8);
+                  } catch (Exception e) {
+                      return "";
+                  }
+              }
+
+              @SuppressWarnings("deprecation")
+              private void hideBars() {
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                      | View.SYSTEM_UI_FLAG_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) hideBars();
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle out) {
+                  super.onSaveInstanceState(out);
+                  web.saveState(out);
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  web.onPause();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  web.onResume();
+                  hideBars();
+              }
+
+              @SuppressWarnings("deprecation")
+              @Override
+              public void onBackPressed() {
+                  if (web.canGoBack()) web.goBack();
+                  else super.onBackPressed();
+              }
+          }
+          __FIM_ARQUIVO_5__
+          cat > app/src/main/assets/controle.js <<'__FIM_ARQUIVO_6__'
+          // ==UserScript==
+          // @name         Controle Virtual (VPad)
+          // @namespace    vpad
+          // @version      1.2
+          // @description  Direcional e botões na tela que simulam teclas do teclado, para jogar jogos de PC no celular.
+          // @match        *://*/*
+          // @grant        none
+          // @inject-into  page
+          // @run-at       document-idle
+          // ==/UserScript==
+
+          (function () {
+            'use strict';
+            if (window.__vpad) return;
+            window.__vpad = true;
+
+            // ---------- Configuração (salva por site) ----------
+            const STORE = 'vpad-cfg';
+            const DEF = { dpad: 'setas', buttons: ['Space', 'z', 'x', 'Enter'], size: 1, opacity: 0.45, open: false };
+            let cfg;
+            try { cfg = Object.assign({}, DEF, JSON.parse(localStorage.getItem(STORE) || '{}')); }
+            catch (e) { cfg = Object.assign({}, DEF); }
+            const save = () => { try { localStorage.setItem(STORE, JSON.stringify(cfg)); } catch (e) {} };
+
+            // ---------- Tabela de teclas ----------
+            const SPECIAL = {
+              space: [' ', 'Space', 32, '␣'], espaco: [' ', 'Space', 32, '␣'], 'espaço': [' ', 'Space', 32, '␣'],
+              enter: ['Enter', 'Enter', 13, '⏎'],
+              shift: ['Shift', 'ShiftLeft', 16, '⇧'],
+              ctrl: ['Control', 'ControlLeft', 17, 'Ctrl'], control: ['Control', 'ControlLeft', 17, 'Ctrl'],
+              alt: ['Alt', 'AltLeft', 18, 'Alt'],
+              esc: ['Escape', 'Escape', 27, 'Esc'], escape: ['Escape', 'Escape', 27, 'Esc'],
+              tab: ['Tab', 'Tab', 9, 'Tab'],
+              backspace: ['Backspace', 'Backspace', 8, '⌫'],
+              arrowup: ['ArrowUp', 'ArrowUp', 38, '▲'], cima: ['ArrowUp', 'ArrowUp', 38, '▲'],
+              arrowdown: ['ArrowDown', 'ArrowDown', 40, '▼'], baixo: ['ArrowDown', 'ArrowDown', 40, '▼'],
+              arrowleft: ['ArrowLeft', 'ArrowLeft', 37, '◀'], esquerda: ['ArrowLeft', 'ArrowLeft', 37, '◀'],
+              arrowright: ['ArrowRight', 'ArrowRight', 39, '▶'], direita: ['ArrowRight', 'ArrowRight', 39, '▶']
+            };
+
+            function info(name) {
+              const n = String(name).trim();
+              const s = SPECIAL[n.toLowerCase()];
+              if (s) return { key: s[0], code: s[1], keyCode: s[2], label: s[3] };
+              if (/^[a-z]$/i.test(n)) {
+                const u = n.toUpperCase();
+                return { key: n.toLowerCase(), code: 'Key' + u, keyCode: u.charCodeAt(0), label: u };
+              }
+              if (/^[0-9]$/.test(n)) return { key: n, code: 'Digit' + n, keyCode: n.charCodeAt(0), label: n };
+              if (/^f([1-9]|1[0-2])$/i.test(n)) {
+                const k = parseInt(n.slice(1), 10);
+                return { key: 'F' + k, code: 'F' + k, keyCode: 111 + k, label: 'F' + k };
+              }
+              return null;
+            }
+
+            // ---------- Envio das teclas ----------
+            const root = document.createElement('div');
+            root.id = 'vpad-root';
+            let disabled = false;
+
+            function bigCanvas() {
+              let best = null, area = 0;
+              document.querySelectorAll('canvas').forEach(c => {
+                const r = c.getBoundingClientRect();
+                const a = r.width * r.height;
+                if (a > area) { area = a; best = c; }
+              });
+              return area >= 200 * 150 ? best : null;
+            }
+
+            function target() {
+              // Se uma caixa de texto (como o chat) pegou o foco, por exemplo depois de
+              // girar a tela, o jogo ignora as teclas. Tira o foco dela primeiro.
+              const a = document.activeElement;
+              if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && !root.contains(a)) a.blur();
+              return bigCanvas() || document.body || document.documentElement;
+            }
+
+            function fire(type, name) {
+              const i = info(name);
+              if (!i) return;
+              const ev = new KeyboardEvent(type, {
+                key: i.key, code: i.code, keyCode: i.keyCode, which: i.keyCode,
+                bubbles: true, cancelable: true, composed: true, view: window
+              });
+              try {
+                Object.defineProperty(ev, 'keyCode', { get: () => i.keyCode });
+                Object.defineProperty(ev, 'which', { get: () => i.keyCode });
+              } catch (e) {}
+              target().dispatchEvent(ev);
+            }
+
+            // ---------- Toques (multitoque, dá para deslizar entre botões) ----------
+            const pressed = new Set();
+            const own = new Set();
+
+            function setPressed(next) {
+              [...pressed].forEach(k => { if (!next.has(k)) { pressed.delete(k); fire('keyup', k); } });
+              next.forEach(k => { if (!pressed.has(k)) { pressed.add(k); fire('keydown', k); } });
+            }
+
+            // Acha o botão pela posição do dedo, medindo os botões direto. Não depende
+            // de qual elemento está "por cima", o que mudava ao girar a tela.
+            function hitTest(x, y) {
+              if (!root.isConnected) return null;
+              const list = root.querySelectorAll('[data-k]');
+              for (const b of list) {
+                const r = b.getBoundingClientRect();
+                if (r.width && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return b;
+              }
+              return null;
+            }
+
+            function recompute(touchList) {
+              const keys = new Set(), els = new Set();
+              const arr = Array.from(touchList);
+              // Remove dedos "fantasmas" (toques que acabaram sem aviso durante a rotação)
+              const alive = new Set(arr.map(t => t.identifier));
+              [...own].forEach(id => { if (!alive.has(id)) own.delete(id); });
+              for (const t of arr) {
+                if (!own.has(t.identifier)) continue;
+                const b = hitTest(t.clientX, t.clientY);
+                if (b) {
+                  els.add(b);
+                  b.dataset.k.split('|').forEach(k => keys.add(k));
+                }
+              }
+              root.querySelectorAll('[data-k]').forEach(b => b.classList.toggle('on', els.has(b)));
+              setPressed(keys);
+            }
+
+            function onTouch(e) {
+              let mine = false;
+              if (e.type === 'touchstart') {
+                for (const t of Array.from(e.changedTouches)) {
+                  if (hitTest(t.clientX, t.clientY)) { own.add(t.identifier); mine = true; }
+                }
+              } else {
+                for (const t of Array.from(e.changedTouches)) if (own.has(t.identifier)) mine = true;
+                if (e.type === 'touchend' || e.type === 'touchcancel') {
+                  for (const t of Array.from(e.changedTouches)) own.delete(t.identifier);
+                }
+              }
+              if (!mine) return;
+              e.preventDefault();
+              e.stopPropagation();
+              recompute(e.touches);
+            }
+
+            ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(t =>
+              window.addEventListener(t, onTouch, { capture: true, passive: false }));
+
+            function releaseAll() { own.clear(); recompute([]); }
+            window.addEventListener('blur', releaseAll);
+            document.addEventListener('visibilitychange', releaseAll);
+
+            // Ao girar a tela ou mudar o tamanho, solta tudo e redesenha os controles
+            let resizeTimer = null;
+            function onResize() {
+              releaseAll();
+              clearTimeout(resizeTimer);
+              resizeTimer = setTimeout(() => { if (root.isConnected) render(); }, 400);
+            }
+            window.addEventListener('resize', onResize);
+            window.addEventListener('orientationchange', onResize);
+            try { screen.orientation.addEventListener('change', onResize); } catch (e) {}
+
+            // ---------- Interface ----------
+            const css = document.createElement('style');
+            css.textContent = `
+          #vpad-root{position:fixed;inset:0;pointer-events:none;z-index:2147483647;font-family:sans-serif;
+            -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+          #vpad-root *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+          #vpad-root .vp-round{position:absolute;left:8px;width:42px;height:42px;border-radius:50%;
+            background:rgba(0,0,0,.55);color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;
+            pointer-events:auto;touch-action:none;border:1px solid rgba(255,255,255,.4)}
+          #vpad-root .vp-toggle{top:38%}
+          #vpad-root .vp-full{top:calc(38% + 50px)}
+          #vpad-root .vp-gear{top:calc(38% + 100px)}
+          #vpad-root .vp-pad{position:absolute;left:16px;bottom:16px;display:grid;gap:4px;
+            grid-template-columns:repeat(3,calc(58px*var(--s)));grid-template-rows:repeat(3,calc(58px*var(--s)))}
+          #vpad-root .vp-btns{position:absolute;right:16px;bottom:16px;display:flex;flex-wrap:wrap-reverse;
+            flex-direction:row-reverse;gap:12px;max-width:calc(66px*3*var(--s) + 24px)}
+          #vpad-root .vp-b{pointer-events:auto;touch-action:none;display:flex;align-items:center;justify-content:center;
+            color:#fff;font-weight:bold;font-size:calc(18px*var(--s));background:rgba(0,0,0,var(--o));
+            border:2px solid rgba(255,255,255,.5)}
+          #vpad-root .vp-pad .vp-b{border-radius:10px}
+          #vpad-root .vp-pad .vp-diag{background:rgba(0,0,0,calc(var(--o)*.35));border-color:rgba(255,255,255,.15)}
+          #vpad-root .vp-btns .vp-b{width:calc(66px*var(--s));height:calc(66px*var(--s));border-radius:50%}
+          #vpad-root .vp-b.on{background:rgba(255,255,255,.5)}
+          #vpad-root.vp-hidden .vp-pad,#vpad-root.vp-hidden .vp-btns,#vpad-root.vp-hidden .vp-gear{display:none}`;
+
+            function el(cls, text, k) {
+              const d = document.createElement('div');
+              d.className = cls;
+              if (text) d.textContent = text;
+              if (k) d.dataset.k = k;
+              return d;
+            }
+
+            function tap(elm, fn) {
+              elm.addEventListener('touchstart', e => e.stopPropagation(), { passive: true });
+              elm.addEventListener('touchend', e => { e.preventDefault(); e.stopPropagation(); fn(); }, { passive: false });
+              elm.addEventListener('click', fn);
+            }
+
+            // ---------- Tela cheia ----------
+            // Usa a página principal quando possível (no bonk.io o jogo fica num iframe
+            // do mesmo site), assim a tela cheia pega o jogo inteiro.
+            function fsDoc() {
+              try { if (window.top.document) return window.top.document; } catch (e) {}
+              return document;
+            }
+
+            function toggleFullscreen() {
+              const d = fsDoc();
+              if (d.fullscreenElement) {
+                d.exitFullscreen().catch(() => {});
+                return;
+              }
+              const req = elm => (elm.requestFullscreen ? elm.requestFullscreen({ navigationUI: 'hide' }) : Promise.reject());
+              req(d.documentElement)
+                .catch(() => req(document.documentElement))
+                .then(() => {
+                  try { screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
+                })
+                .catch(() => alert('O navegador não deixou entrar em tela cheia neste site.'));
+            }
+
+            function settings() {
+              const b = prompt('Botões, separados por vírgula.\nEx: Space, z, x, Enter, Shift, Ctrl, w, 1', cfg.buttons.join(', '));
+              if (b === null) return;
+              const list = b.split(',').map(s => s.trim()).filter(Boolean);
+              const bad = list.filter(n => !info(n));
+              if (bad.length) { alert('Tecla não reconhecida: ' + bad.join(', ')); return; }
+              const d = prompt('Direcional: setas, wasd ou nenhum', cfg.dpad);
+              if (d === null) return;
+              const dd = d.trim().toLowerCase();
+              if (!['setas', 'wasd', 'nenhum'].includes(dd)) { alert('Use: setas, wasd ou nenhum'); return; }
+              const sz = prompt('Tamanho dos controles (ex: 0.8, 1, 1.3)', String(cfg.size));
+              if (sz === null) return;
+              const s = parseFloat(String(sz).replace(',', '.'));
+              cfg.buttons = list.slice(0, 8);
+              cfg.dpad = dd;
+              if (s >= 0.5 && s <= 2) cfg.size = s;
+              save();
+              render();
+            }
+
+            function render() {
+              releaseAll();
+              root.innerHTML = '';
+              root.style.setProperty('--s', cfg.size);
+              root.style.setProperty('--o', cfg.opacity);
+              root.classList.toggle('vp-hidden', !cfg.open);
+
+              const tog = el('vp-round vp-toggle', '🎮');
+              tap(tog, () => { cfg.open = !cfg.open; save(); render(); });
+              root.appendChild(tog);
+
+              // No app o jogo já abre em tela cheia, então o botão ⛶ não aparece lá
+              if (!window.__vpadApp) {
+                const full = el('vp-round vp-full', '⛶');
+                tap(full, toggleFullscreen);
+                root.appendChild(full);
+              }
+
+              const gear = el('vp-round vp-gear', '⚙');
+              tap(gear, settings);
+              root.appendChild(gear);
+
+              if (cfg.dpad !== 'nenhum') {
+                const [U, L, D, R] = cfg.dpad === 'wasd'
+                  ? ['w', 'a', 's', 'd']
+                  : ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
+                const cells = [
+                  ['vp-b vp-diag', '', U + '|' + L], ['vp-b', 'U', U], ['vp-b vp-diag', '', U + '|' + R],
+                  ['vp-b', 'L', L], null, ['vp-b', 'R', R],
+                  ['vp-b vp-diag', '', D + '|' + L], ['vp-b', 'D', D], ['vp-b vp-diag', '', D + '|' + R]
+                ];
+                const arrows = { U: '▲', L: '◀', R: '▶', D: '▼' };
+                const pad = el('vp-pad');
+                cells.forEach(c => {
+                  if (!c) { pad.appendChild(document.createElement('div')); return; }
+                  pad.appendChild(el(c[0], arrows[c[1]] || '', c[2]));
+                });
+                root.appendChild(pad);
+              }
+
+              const btns = el('vp-btns');
+              cfg.buttons.forEach(n => {
+                const i = info(n);
+                if (i) btns.appendChild(el('vp-b', i.label, n));
+              });
+              root.appendChild(btns);
+            }
+
+            function init() {
+              if (!document.body) { setTimeout(init, 300); return; }
+              (document.head || document.documentElement).appendChild(css);
+              document.body.appendChild(root);
+              render();
+              // Alguns sites recriam a página: recoloca os controles se sumirem
+              setInterval(() => {
+                if (!disabled && !root.isConnected && document.body) document.body.appendChild(root);
+                if (!css.isConnected) (document.head || document.documentElement).appendChild(css);
+              }, 2000);
+            }
+
+            // Sites como o bonk.io rodam o jogo dentro de um iframe. Antes, o script
+            // aparecia na página E no iframe, e os dois controles ficavam sobrepostos.
+            // Agora: o iframe que tiver o jogo assume os controles e avisa a página
+            // principal, que remove o dela.
+            if (window.top !== window) {
+              let tries = 0;
+              const iv = setInterval(() => {
+                if (bigCanvas()) {
+                  clearInterval(iv);
+                  init();
+                  try { window.top.postMessage({ vpad: 'child' }, '*'); } catch (e) {}
+                } else if (++tries > 60) {
+                  clearInterval(iv);
+                }
+              }, 1000);
+            } else {
+              init();
+              window.addEventListener('message', e => {
+                if (e.data && e.data.vpad === 'child') {
+                  disabled = true;
+                  releaseAll();
+                  root.remove();
+                }
+              });
+            }
+          })();
+          __FIM_ARQUIVO_6__
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Compilar
+        run: gradle assembleDebug --no-daemon
+
+      - name: Renomear
+        run: cp app/build/outputs/apk/debug/app-debug.apk Bonk.apk
+
+      - name: Publicar o APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-${{ github.run_number }}
+          name: App Bonk ${{ github.run_number }}
+          files: Bonk.apk
